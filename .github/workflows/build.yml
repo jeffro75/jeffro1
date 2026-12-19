@@ -1,0 +1,160 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Create the app files
+        run: |
+          mkdir -p proj/app/src/main/java/com/example/reboottool
+          cd proj
+
+          cat > settings.gradle << 'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "RebootTool"
+          include ':app'
+          EOF
+
+          cat > build.gradle << 'EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF
+
+          cat > app/build.gradle << 'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'com.example.reboottool'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.example.reboottool'
+                  minSdk 17
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_1_8
+                  targetCompatibility JavaVersion.VERSION_1_8
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml << 'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="Reboot Tool">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/example/reboottool/MainActivity.java << 'EOF'
+          package com.example.reboottool;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.Toast;
+
+          public class MainActivity extends Activity {
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  LinearLayout layout = new LinearLayout(this);
+                  layout.setOrientation(LinearLayout.VERTICAL);
+                  layout.setGravity(Gravity.CENTER);
+                  layout.setPadding(40, 40, 40, 40);
+
+                  Button reboot = new Button(this);
+                  reboot.setText("Reboot Tablet");
+                  reboot.setTextSize(24);
+
+                  Button recovery = new Button(this);
+                  recovery.setText("Reboot to Recovery");
+                  recovery.setTextSize(24);
+
+                  layout.addView(reboot, new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+                  layout.addView(recovery, new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+                  reboot.setOnClickListener(new View.OnClickListener() {
+                      public void onClick(View v) {
+                          run("reboot");
+                      }
+                  });
+
+                  recovery.setOnClickListener(new View.OnClickListener() {
+                      public void onClick(View v) {
+                          run("reboot recovery || setprop sys.powerctl reboot,recovery");
+                      }
+                  });
+
+                  setContentView(layout);
+              }
+
+              private void run(String command) {
+                  try {
+                      Runtime.getRuntime().exec(new String[]{"su", "-c", command});
+                  } catch (Exception e) {
+                      Toast.makeText(this, "Failed. Is the tablet rooted?",
+                              Toast.LENGTH_LONG).show();
+                  }
+              }
+          }
+          EOF
+
+      - name: Build APK
+        run: gradle assembleDebug
+        working-directory: proj
+
+      - name: Publish APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Reboot Tool build ${{ github.run_number }}
+          files: proj/app/build/outputs/apk/debug/app-debug.apk
